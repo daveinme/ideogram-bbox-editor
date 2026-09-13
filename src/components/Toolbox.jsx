@@ -1,8 +1,10 @@
+import { useRef } from 'react';
 import { useStore } from '../store';
 
 export default function Toolbox({ snapEnabled, onSnapToggle }) {
   const { state, dispatch } = useStore();
-  const { mode, selectedId, elements } = state;
+  const { mode, selectedId, elements, refImage } = state;
+  const fileInputRef = useRef(null);
 
   const moveZ = (dir) => {
     if (!selectedId) return;
@@ -13,6 +15,34 @@ export default function Toolbox({ snapEnabled, onSnapToggle }) {
     if (target < 0 || target >= next.length) return;
     [next[idx], next[target]] = [next[target], next[idx]];
     dispatch({ type: 'REORDER_ELEMENTS', elements: next });
+  };
+
+  const handleRefClick = () => {
+    if (!refImage?.url) {
+      fileInputRef.current?.click();
+    } else {
+      dispatch({ type: 'UPDATE_REF_IMAGE', patch: { visible: !refImage.visible } });
+    }
+  };
+
+  const handleFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      dispatch({
+        type: 'SET_REF_IMAGE',
+        image: {
+          url: ev.target.result,
+          name: file.name,
+          opacity: 0.4,
+          visible: true,
+          fit: 'cover',
+        },
+      });
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   return (
@@ -103,6 +133,26 @@ export default function Toolbox({ snapEnabled, onSnapToggle }) {
         <SnapIcon />
         Snap
       </button>
+
+      <div className="toolbox-sep" />
+
+      {/* Reference Image */}
+      <button
+        className={`tool-btn${refImage?.url ? ' active' : ''}`}
+        onClick={handleRefClick}
+        title={refImage?.url ? `Reference Image (${refImage.visible ? 'visible' : 'hidden'}) — click to toggle visibility` : 'Load reference image for tracing'}
+      >
+        <ImageIcon />
+        Ref Img
+        {refImage?.url && <span className="tool-btn-dot" />}
+      </button>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={handleFileChange}
+      />
     </div>
   );
 }
@@ -166,6 +216,15 @@ function SnapIcon() {
       <circle cx="5" cy="13" r="1" fill="currentColor" stroke="none" />
       <circle cx="9" cy="13" r="1" fill="currentColor" stroke="none" />
       <circle cx="13" cy="13" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+function ImageIcon() {
+  return (
+    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="3" width="12" height="12" rx="2" />
+      <circle cx="6.5" cy="6.5" r="1.2" />
+      <path d="M15 11l-3.5-3.5L4 15" />
     </svg>
   );
 }

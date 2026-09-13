@@ -71,7 +71,12 @@ export default function GlobalPanel() {
 
       <div className="field-group">
         <div className="field-label">Global color palette <span style={{ color: 'var(--text-muted)', textTransform: 'none', fontWeight: 400 }}>(max 16)</span></div>
-        <ColorPalette colors={g.globalPalette} onChange={(p) => patch({ globalPalette: p })} max={16} />
+        <ColorPalette
+          colors={g.globalPalette}
+          onChange={(p) => patch({ globalPalette: p })}
+          max={16}
+          title="Global Color Palettes & Harmonies"
+        />
       </div>
 
       <div className="divider" />

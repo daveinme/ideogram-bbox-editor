@@ -6,8 +6,10 @@ import Canvas from './components/Canvas';
 import RightPanel from './components/RightPanel';
 import JsonPanel from './components/JsonPanel';
 import TemplateGallery from './components/TemplateGallery';
+import LibraryView from './components/LibraryView';
 import GenerateView from './components/GenerateView';
 import SettingsModal from './components/SettingsModal';
+import VisionDeconstructModal from './components/VisionDeconstructModal';
 import { useMagicPrompt } from './useMagicPrompt';
 
 const THEME_KEY = 'ideogram-bbox-theme';
@@ -17,7 +19,8 @@ function AppInner() {
   const [snapEnabled, setSnapEnabled] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [appMode, setAppMode] = useState('manual'); // 'manual' | 'generate'
+  const [showVisionDeconstruct, setShowVisionDeconstruct] = useState(false);
+  const [appMode, setAppMode] = useState('manual'); // 'manual' | 'generate' | 'library'
   const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || 'light');
   const { run: runMagic, generate, status: magicStatus, error: magicError, clearError } = useMagicPrompt(state, dispatch);
 
@@ -42,6 +45,7 @@ function AppInner() {
         canUndo={canUndo}
         canRedo={canRedo}
         onOpenTemplates={() => setShowTemplates(true)}
+        onOpenVision={() => setShowVisionDeconstruct(true)}
         onOpenSettings={() => setShowSettings(true)}
         onMagic={runMagic}
         magicStatus={magicStatus}
@@ -58,6 +62,10 @@ function AppInner() {
           onGenerate={handleGenerate}
           magicStatus={magicStatus}
         />
+      ) : appMode === 'library' ? (
+        <LibraryView
+          onLoadTemplate={() => setAppMode('manual')}
+        />
       ) : (
         <div className="main-layout">
           <Toolbox
@@ -68,6 +76,7 @@ function AppInner() {
             <Canvas
               snapEnabled={snapEnabled}
               magicLoading={magicStatus === 'loading'}
+              onOpenVision={() => setShowVisionDeconstruct(true)}
             />
           </div>
           <RightPanel />
@@ -75,8 +84,16 @@ function AppInner() {
         </div>
       )}
 
-      {showTemplates && <TemplateGallery onClose={() => setShowTemplates(false)} />}
+      {showTemplates && (
+        <TemplateGallery
+          onClose={() => setShowTemplates(false)}
+          onOpenLibrary={() => setAppMode('library')}
+        />
+      )}
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
+      {showVisionDeconstruct && (
+        <VisionDeconstructModal onClose={() => setShowVisionDeconstruct(false)} />
+      )}
     </>
   );
 }

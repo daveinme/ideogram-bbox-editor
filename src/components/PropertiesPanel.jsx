@@ -43,19 +43,110 @@ export default function PropertiesPanel() {
         </div>
       </div>
 
-      {/* Text field — only for type "text" */}
-      {el.type === 'text' && (
+      {/* Text controls — only for type "text" */}
+      {el.type === 'text' && (<>
         <div className="field-group">
           <div className="field-label">Text content</div>
           <input
             type="text"
             autoComplete="off" data-form-type="other"
-            value={el.text}
+            value={el.text || ''}
             placeholder='e.g. "ACME TECH"'
             onChange={(e) => patch({ text: e.target.value })}
           />
         </div>
-      )}
+
+        {/* Font Category */}
+        <div className="field-group">
+          <div className="field-label">Font style</div>
+          <div className="type-style-selector">
+            {[
+              { id: 'sans', label: 'Sans', font: 'sans-serif' },
+              { id: 'serif', label: 'Serif', font: 'Georgia, serif' },
+              { id: 'display', label: 'Display', font: 'Impact, sans-serif' },
+              { id: 'mono', label: 'Mono', font: 'monospace' },
+              { id: 'script', label: 'Script', font: 'cursive' },
+            ].map(f => (
+              <button
+                key={f.id}
+                className={`type-style-btn${(el.fontFamily || 'sans') === f.id ? ' active' : ''}`}
+                style={{ fontFamily: f.font }}
+                onClick={() => patch({ fontFamily: f.id })}
+                title={`Use ${f.label} font preview`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Weight, Alignment & Transform Row */}
+        <div className="field-group">
+          <div className="field-label">Typography options</div>
+          <div className="typo-options-row">
+            {/* Weight */}
+            <div className="typo-btn-group" title="Font weight">
+              {[
+                { id: 'regular', label: 'Reg' },
+                { id: 'bold', label: 'Bold' },
+                { id: 'black', label: 'Black' },
+              ].map(w => (
+                <button
+                  key={w.id}
+                  className={`typo-sub-btn${(el.fontWeight || 'bold') === w.id ? ' active' : ''}`}
+                  onClick={() => patch({ fontWeight: w.id })}
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Alignment */}
+            <div className="typo-btn-group" title="Text alignment">
+              {[
+                { id: 'left', label: '⫷' },
+                { id: 'center', label: '≡' },
+                { id: 'right', label: '⫸' },
+              ].map(a => (
+                <button
+                  key={a.id}
+                  className={`typo-sub-btn${(el.textAlign || 'center') === a.id ? ' active' : ''}`}
+                  onClick={() => patch({ textAlign: a.id })}
+                >
+                  {a.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Case */}
+            <div className="typo-btn-group" title="Text transform">
+              <button
+                className={`typo-sub-btn${(el.textTransform || 'uppercase') === 'uppercase' ? ' active' : ''}`}
+                onClick={() => patch({ textTransform: (el.textTransform || 'uppercase') === 'uppercase' ? 'normal' : 'uppercase' })}
+              >
+                {(el.textTransform || 'uppercase') === 'uppercase' ? 'AA' : 'Aa'}
+              </button>
+            </div>
+          </div>
+
+          {/* Quick helper to inject typography details into description */}
+          <button
+            className="btn btn-ghost typo-prompt-helper-btn"
+            onClick={() => {
+              const weightStr = el.fontWeight === 'black' ? 'heavy black' : el.fontWeight === 'regular' ? 'clean' : 'bold';
+              const famStr = el.fontFamily === 'serif' ? 'serif' : el.fontFamily === 'mono' ? 'monospace' : el.fontFamily === 'display' ? 'bold display title' : el.fontFamily === 'script' ? 'handwritten script' : 'modern sans-serif';
+              const caseStr = (el.textTransform || 'uppercase') === 'uppercase' ? ' in all-caps' : '';
+              const phrase = `${weightStr.charAt(0).toUpperCase() + weightStr.slice(1)} ${famStr} typography${caseStr}`;
+              const current = el.desc ? el.desc.trim() : '';
+              const updated = current ? `${current}, ${phrase}.` : `${phrase}.`;
+              patch({ desc: updated });
+            }}
+            title="Append this typography styling to the element description prompt"
+          >
+            + Add style to prompt description
+          </button>
+        </div>
+      </>)}
 
       {/* Description */}
       <div className="field-group">
@@ -72,7 +163,13 @@ export default function PropertiesPanel() {
       {/* Color palette */}
       <div className="field-group">
         <div className="field-label">Color palette <span style={{ color: 'var(--text-muted)', textTransform: 'none', fontWeight: 400 }}>(max 5)</span></div>
-        <ColorPalette colors={el.palette} onChange={(p) => patch({ palette: p })} max={5} />
+        <ColorPalette
+          colors={el.palette}
+          onChange={(p) => patch({ palette: p })}
+          max={5}
+          globalPalette={state.global?.globalPalette}
+          title={`Element #${el.id} Palette & Harmonies`}
+        />
       </div>
 
       {/* BBox coords */}
@@ -84,12 +181,12 @@ export default function PropertiesPanel() {
       )}
 
       <div className="divider" />
-      <ElementList elements={elements} selectedId={selectedId} dispatch={dispatch} />
+      <ElementList elements={elements} selectedId={selectedId} mode={state.mode} dispatch={dispatch} />
     </div>
   );
 }
 
-function ElementList({ elements, selectedId, dispatch }) {
+function ElementList({ elements, selectedId, mode, dispatch }) {
   if (!elements.length) return null;
   return (
     <div className="field-group">
@@ -103,8 +200,8 @@ function ElementList({ elements, selectedId, dispatch }) {
             key={e.id}
             className={`elem-item${selectedId === e.id ? ' selected' : ''}`}
             onClick={() => {
+              if (mode !== 'select') dispatch({ type: 'SET_MODE', mode: 'select' });
               dispatch({ type: 'SELECT', id: e.id });
-              if (selectedId !== e.id) dispatch({ type: 'SET_MODE', mode: 'select' });
             }}
           >
             <span className={`elem-item-index type-${e.type}`}>{idx + 1}</span>

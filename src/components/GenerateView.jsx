@@ -17,12 +17,12 @@ const PROVIDER_MODELS = {
 };
 
 function activeBackendLabel() {
-  const { backend = 'auto', provider = 'openai', model } = loadSettings();
-  if (backend === 'ollama') return 'Ollama (gemma4:e2b)';
+  const { backend = 'auto', provider = 'openai', model, ollamaModel = 'gemma4:31b-cloud' } = loadSettings();
+  if (backend === 'ollama') return `Ollama (${ollamaModel})`;
   const providerModel = model?.trim() || PROVIDER_MODELS[provider] || provider;
   if (backend === 'cloud') return providerModel;
   // auto: show both, Ollama preferred
-  return `Ollama → ${providerModel} fallback`;
+  return `Ollama (${ollamaModel}) → ${providerModel} fallback`;
 }
 
 export default function GenerateView({ onGenerate, magicStatus }) {

@@ -11,6 +11,12 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+
+# Temporary test screenshots & Playwright artifacts
+/.playwright-mcp/
+/*.png
 
 # Claude Code local settings
 .claude/
