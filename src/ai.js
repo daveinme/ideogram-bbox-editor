@@ -1,5 +1,5 @@
 const OLLAMA_URL = 'http://localhost:11434';
-const MODEL = 'gemma4:e2b';
+const MODEL = 'gemma4:31b-cloud';
 
 // ── Settings (persisted in localStorage) ──────────────────────────────────────
 const SETTINGS_KEY = 'ideogram-bbox-settings-v1';
@@ -15,12 +15,33 @@ export function saveSettings(patch) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...current, ...patch }));
 }
 
-// ── Ollama health check ────────────────────────────────────────────────────────
+// ── Ollama health & model inspection ──────────────────────────────────────────
 export async function checkOllamaStatus() {
   try {
     const res = await fetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(2000) });
     return res.ok;
   } catch { return false; }
+}
+
+export async function getOllamaModels() {
+  try {
+    const res = await fetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return { models: [], visionModels: [] };
+    const data = await res.json();
+    const all = data.models || [];
+    const models = all.map(m => m.name);
+    const visionModels = all
+      .filter(m => (
+        m.capabilities?.includes('vision') ||
+        m.details?.family?.toLowerCase().includes('vision') ||
+        m.name.toLowerCase().includes('vision')
+      ))
+      .map(m => m.name);
+    return { models, visionModels };
+  } catch (err) {
+    console.warn('Failed to fetch Ollama models:', err);
+    return { models: [], visionModels: [] };
+  }
 }
 
 // ── Cloud provider call ────────────────────────────────────────────────────────
@@ -103,6 +124,254 @@ async function callCloud(systemMsg, userMsg) {
   }
   const data = await res.json();
   return data.choices?.[0]?.message?.content ?? '';
+}
+
+// ── Vision Deconstruct Pipeline ───────────────────────────────────────────────
+const VISION_SYSTEM = `You are a world-class art director and visual reverse-engineering specialist for Ideogram 4.
+Analyze the provided image and deconstruct its visual composition into a complete, publication-ready Ideogram 4 BBox decomposition JSON format.
+
+## What you must extract:
+1. "aspectRatio": Closest match among: "1:1", "16:9", "21:9", "3:2", "4:3", "3:4", "9:16".
+2. "high_level_description": A single evocative sentence capturing the essence, subject, and mood.
+3. "style_description":
+   - "aesthetics": mood, surface textures, grain, atmosphere
+   - "lighting": direction, color temperature, shadow density, specular highlights
+   - "medium": "photograph" or "illustration"
+   - If photograph: "photo" specifying camera type, lens focal length, depth of field
+   - If illustration: "art_style" specifying artistic medium, rendering style, line weight
+   - "color_palette": array of exactly 5 dominant hex codes in uppercase #RRGGBB
+4. "compositional_deconstruction":
+   - "background": detailed painterly description of the environment, light sources, and backdrop
+   - "elements": array of 3 to 8 detected primary subjects, objects, or text elements.
+     Each element:
+     - "type": "obj" (foreground subject), "text" (any visible typography, headline, brand, or subtitle), or "bg" (secondary layer)
+     - "bbox": [ymin, xmin, ymax, xmax] normalized coordinates (0 to 1000).
+       y is vertical (0=top, 1000=bottom), x is horizontal (0=left, 1000=right).
+       Must tightly enclose that specific visual element.
+     - "desc": highly descriptive prompt describing this element's materials, textures, pose, lighting.
+     - "text": (MANDATORY for type "text") exact literal transcribed string visible in the image.
+     - "color_palette": array of 1 to 3 dominant hex codes for this element.
+
+## Output Schema (MANDATORY):
+Return ONLY the raw JSON object — no markdown fences, no explanation, no text before or after:
+{
+  "aspectRatio": "1:1",
+  "caption": {
+    "high_level_description": "...",
+    "style_description": {
+      "aesthetics": "...",
+      "lighting": "...",
+      "medium": "photograph",
+      "photo": "...",
+      "color_palette": ["#HEX1", "#HEX2", "#HEX3", "#HEX4", "#HEX5"]
+    },
+    "compositional_deconstruction": {
+      "background": "...",
+      "elements": [
+        {
+          "type": "text",
+          "bbox": [100, 100, 250, 900],
+          "text": "EXACT TEXT",
+          "desc": "...",
+          "color_palette": ["#HEX1"]
+        }
+      ]
+    }
+  }
+}`;
+
+async function callCloudVision(base64Data, mimeType = 'image/jpeg') {
+  const settings = loadSettings();
+  const providerKey = settings.provider || 'openai';
+  const apiKey = settings.apiKey;
+
+  if (!apiKey) throw new Error('No cloud API key configured. Configure one in Settings (⚙) or use an Ollama vision model (e.g. gemma4:31b-cloud).');
+
+  const provider = CLOUD_PROVIDERS[providerKey];
+  const model = settings.model?.trim() || (providerKey === 'anthropic' ? 'claude-3-5-sonnet-20241022' : 'gpt-4o-mini');
+
+  console.group('[CloudVision] Request');
+  console.log('Provider:', providerKey, '| Model:', model);
+  console.groupEnd();
+
+  if (providerKey === 'anthropic') {
+    const res = await fetch(provider.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 4096,
+        system: VISION_SYSTEM,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'image',
+                source: {
+                  type: 'base64',
+                  media_type: mimeType,
+                  data: base64Data,
+                },
+              },
+              { type: 'text', text: 'Reverse-engineer this image into an Ideogram 4 prompt JSON structure. Return ONLY JSON:' },
+            ],
+          },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      const t = await res.text();
+      throw new Error(`Anthropic HTTP ${res.status}: ${t}`);
+    }
+    const data = await res.json();
+    return data.content?.[0]?.text ?? '';
+  }
+
+  // OpenAI / OpenRouter
+  const res = await fetch(provider.url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': provider.authHeader(apiKey),
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: 'system', content: VISION_SYSTEM },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Reverse-engineer this image into an Ideogram 4 prompt JSON structure. Return ONLY JSON:' },
+            {
+              type: 'image_url',
+              image_url: {
+                url: `data:${mimeType};base64,${base64Data}`,
+                detail: 'high',
+              },
+            },
+          ],
+        },
+      ],
+      temperature: 0.4,
+      max_tokens: 4096,
+      response_format: { type: 'json_object' },
+    }),
+  });
+  if (!res.ok) {
+    const t = await res.text();
+    throw new Error(`${providerKey} HTTP ${res.status}: ${t}`);
+  }
+  const data = await res.json();
+  return data.choices?.[0]?.message?.content ?? '';
+}
+
+export async function deconstructImageWithVision(base64Data, mimeType = 'image/jpeg') {
+  // Strip any data url prefix if present
+  const cleanBase64 = base64Data.replace(/^data:[^;]+;base64,/, '');
+  const settings = loadSettings();
+  const { backend = 'auto' } = settings;
+  const visionModel = settings.ollamaVisionModel?.trim() || settings.ollamaModel?.trim() || 'gemma4:31b-cloud';
+
+  let raw;
+
+  if (backend === 'cloud') {
+    raw = await callCloudVision(cleanBase64, mimeType);
+  } else {
+    // Try Ollama first
+    try {
+      const response = await fetch(`${OLLAMA_URL}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: visionModel,
+          stream: false,
+          messages: [
+            {
+              role: 'user',
+              content: `${VISION_SYSTEM}\n\nReverse-engineer this image into an Ideogram 4 prompt JSON structure. Return ONLY JSON:`,
+              images: [cleanBase64],
+            },
+          ],
+          format: 'json',
+          options: { temperature: 0.4, num_predict: 4096 },
+        }),
+        signal: AbortSignal.timeout(120000),
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        raw = data.message?.content ?? '';
+      } else {
+        const t = await response.text();
+        if (backend === 'ollama') throw new Error(`Ollama Vision HTTP ${response.status}: ${t}`);
+        console.warn('[OllamaVision] Failed, attempting cloud fallback:', t);
+        raw = await callCloudVision(cleanBase64, mimeType);
+      }
+    } catch (err) {
+      if (backend === 'ollama') throw err;
+      console.warn('[OllamaVision] Unreachable, trying cloud fallback:', err.message);
+      raw = await callCloudVision(cleanBase64, mimeType);
+    }
+  }
+
+  const extracted = extractJSON(raw);
+  if (!extracted) {
+    console.error('[VisionDeconstruct] Could not parse valid JSON from vision model:', raw);
+    throw new Error('The vision model response could not be parsed as valid JSON.');
+  }
+
+  const aspectRatio = VALID_RATIOS.includes(extracted.aspectRatio) ? extracted.aspectRatio : '1:1';
+  const caption = extracted.caption ?? extracted;
+
+  return { aspectRatio, caption };
+}
+
+/**
+ * Intelligent client-side heuristic reverse-engineering fallback when offline.
+ */
+export function heuristicDeconstruct(aspectRatio = '1:1', palette = ['#0F172A', '#3B82F6', '#10B981', '#F59E0B', '#EF4444']) {
+  return {
+    aspectRatio,
+    caption: {
+      high_level_description: 'Visual composition reverse-engineered from uploaded reference image with extracted color palette.',
+      style_description: {
+        aesthetics: 'Clean contemporary digital composition with balanced contrast and vibrant tonal harmony.',
+        lighting: 'Balanced directional key lighting with soft fill and subtle edge illumination.',
+        medium: 'illustration',
+        art_style: 'Modern digital concept art with crisp geometric framing and rich color accents.',
+        color_palette: palette,
+      },
+      compositional_deconstruction: {
+        background: 'Atmospheric environmental backdrop setting the visual mood and spatial depth.',
+        elements: [
+          {
+            type: 'text',
+            bbox: [80, 80, 200, 920],
+            text: 'HEADLINE TITLE',
+            desc: 'Prominent headline typography with bold letterforms and subtle drop shadow.',
+            color_palette: [palette[3] || '#F59E0B'],
+          },
+          {
+            type: 'obj',
+            bbox: [240, 160, 800, 840],
+            desc: 'Primary focal subject positioned in the center-frame with distinct silhouette and rim lighting.',
+            color_palette: [palette[1] || '#3B82F6', palette[0] || '#0F172A'],
+          },
+          {
+            type: 'bg',
+            bbox: [0, 0, 1000, 1000],
+            desc: 'Seamless ambient environment providing atmospheric lighting and deep contrast.',
+            color_palette: [palette[0] || '#0F172A', palette[2] || '#10B981'],
+          },
+        ],
+      },
+    },
+  };
 }
 
 // ── System prompts ─────────────────────────────────────────────────────────────
@@ -250,7 +519,9 @@ Return the JSON object with "aspectRatio" and "caption" keys:`;
 // systemMsg is passed to cloud providers as a proper system message.
 // For Ollama it is already embedded in userMsg (gemma4 ignores system prompt).
 async function callOllama(systemMsg, userMsg) {
-  const { backend = 'auto' } = loadSettings();
+  const settings = loadSettings();
+  const { backend = 'auto' } = settings;
+  const model = settings.ollamaModel?.trim() || MODEL;
 
   if (backend === 'cloud') return callCloud(systemMsg, userMsg);
 
@@ -261,7 +532,7 @@ async function callOllama(systemMsg, userMsg) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: MODEL,
+        model,
         stream: false,
         messages: [{ role: 'user', content: userMsg }],
         options: { temperature: 0.7, num_predict: 4096 },
@@ -269,7 +540,7 @@ async function callOllama(systemMsg, userMsg) {
       signal: AbortSignal.timeout(120000),
     });
   } catch (err) {
-    if (backend === 'ollama') throw new Error(`Ollama not reachable at ${OLLAMA_URL} — is it running?`);
+    if (backend === 'ollama') throw new Error(`Ollama not reachable at ${OLLAMA_URL} — is it running?`, { cause: err });
     console.warn('[Ollama] Not reachable — trying cloud fallback:', err.message);
     return callCloud(systemMsg, userMsg);
   }
@@ -347,7 +618,7 @@ function extractJSON(str) {
     .trim();
 
   // Fallback 1: parse diretta dell'intera stringa
-  try { return JSON.parse(s); } catch {}
+  try { return JSON.parse(s); } catch { /* ignore */ }
 
   // Trova il primo '{'
   const start = s.indexOf('{');
@@ -363,6 +634,10 @@ function extractJSON(str) {
     if (inString)                    continue;
     if (ch === '{')                  depth++;
     else if (ch === '}') { depth--; if (depth === 0) { end = i; break; } }
+  }
+
+  if (end !== -1) {
+    try { return JSON.parse(s.slice(start, end + 1)); } catch { /* ignore */ }
   }
 
   // JSON troncato: traccia lo stack di aperture per riparare

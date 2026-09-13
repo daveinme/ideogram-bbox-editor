@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { loadSettings, saveSettings } from '../ai';
+import { useState, useEffect } from 'react';
+import { loadSettings, saveSettings, checkOllamaStatus, getOllamaModels } from '../ai';
 
 const PROVIDERS = [
   { id: 'openai',     label: 'OpenAI',      model: 'gpt-4o-mini',          hint: 'Get a key at platform.openai.com' },
@@ -22,8 +22,33 @@ export default function SettingsModal({ onClose }) {
   const [showKey, setShowKey] = useState(false);
   const [saved, setSaved] = useState(false);
 
+  // Ollama models state
+  const [ollamaStatus, setOllamaStatus] = useState(null); // null=checking, true, false
+  const [ollamaModels, setOllamaModels] = useState([]);
+  const [ollamaVisionModels, setOllamaVisionModels] = useState([]);
+  const [ollamaModel, setOllamaModel] = useState(initial.ollamaModel || 'gemma4:31b-cloud');
+  const [ollamaVisionModel, setOllamaVisionModel] = useState(initial.ollamaVisionModel || 'gemma4:31b-cloud');
+  const [customOllama, setCustomOllama] = useState(false);
+  const [customOllamaVision, setCustomOllamaVision] = useState(false);
+
   const selectedProvider = PROVIDERS.find(p => p.id === provider);
   const selectedBackend = BACKENDS.find(b => b.id === backend);
+
+  useEffect(() => {
+    let active = true;
+    checkOllamaStatus().then((online) => {
+      if (!active) return;
+      setOllamaStatus(online);
+      if (online) {
+        getOllamaModels().then(({ models, visionModels }) => {
+          if (!active) return;
+          setOllamaModels(models);
+          setOllamaVisionModels(visionModels);
+        });
+      }
+    });
+    return () => { active = false; };
+  }, []);
 
   // When switching provider, clear the custom model so the placeholder updates
   const handleProviderChange = (id) => {
@@ -32,20 +57,27 @@ export default function SettingsModal({ onClose }) {
   };
 
   const save = () => {
-    saveSettings({ backend, provider, model: model.trim(), apiKey: apiKey.trim() });
+    saveSettings({
+      backend,
+      provider,
+      model: model.trim(),
+      apiKey: apiKey.trim(),
+      ollamaModel: ollamaModel.trim(),
+      ollamaVisionModel: ollamaVisionModel.trim(),
+    });
     setSaved(true);
     setTimeout(() => setSaved(false), 1800);
   };
 
   return (
     <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal" style={{ maxWidth: 480 }}>
+      <div className="modal" style={{ maxWidth: 520 }}>
         <div className="modal-header">
           <div>
             <div className="modal-title">Settings</div>
-            <div className="modal-subtitle">AI backend for Magic Prompt and Generate</div>
+            <div className="modal-subtitle">AI backends, local Ollama models & API keys</div>
           </div>
-          <button className="btn btn-ghost btn-icon" style={{ marginLeft: 12 }} onClick={onClose}>✕</button>
+          <button className="btn btn-ghost btn-icon" onClick={onClose} title="Close (Esc)">✕</button>
         </div>
 
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -67,11 +99,118 @@ export default function SettingsModal({ onClose }) {
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{selectedBackend.desc}</div>
           </div>
 
-          {/* Ollama info (shown when not cloud-only) */}
+          {/* Ollama Section (shown when not cloud-only) */}
           {backend !== 'cloud' && (
-            <div style={{ background: 'var(--bg-3)', borderRadius: 6, padding: '10px 12px', fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-              Ollama at <code>localhost:11434</code> · model <code>{MODEL_LABEL}</code><br />
-              Change the model in <code>src/ollama.js</code> → <code>MODEL</code>.
+            <div style={{ background: 'var(--bg-3)', borderRadius: 8, padding: '12px 14px', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>Ollama Configuration</span>
+                <span style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 6, color: ollamaStatus ? 'var(--success, #10b981)' : 'var(--danger, #ef4444)' }}>
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: ollamaStatus ? '#10b981' : '#ef4444' }} />
+                  {ollamaStatus === null ? 'Checking…' : ollamaStatus ? 'Online (localhost:11434)' : 'Offline'}
+                </span>
+              </div>
+
+              {/* Ollama Text Model */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600 }}>Text Generation Model (Magic Prompt & Generate)</label>
+                  {ollamaModels.length > 0 && (
+                    <button
+                      className="btn btn-ghost"
+                      style={{ padding: '0 4px', fontSize: 10, height: 20 }}
+                      onClick={() => setCustomOllama(v => !v)}
+                    >
+                      {customOllama ? 'Pick from installed' : 'Custom name'}
+                    </button>
+                  )}
+                </div>
+
+                {customOllama || ollamaModels.length === 0 ? (
+                  <input
+                    type="text"
+                    value={ollamaModel}
+                    onChange={e => setOllamaModel(e.target.value)}
+                    placeholder="gemma4:31b-cloud"
+                    style={{
+                      background: 'var(--bg-2)', border: '1px solid var(--border)',
+                      borderRadius: 6, padding: '6px 10px', fontSize: 12,
+                      color: 'var(--text-primary)', fontFamily: 'monospace',
+                    }}
+                  />
+                ) : (
+                  <select
+                    value={ollamaModel}
+                    onChange={e => setOllamaModel(e.target.value)}
+                    style={{
+                      background: 'var(--bg-2)', border: '1px solid var(--border)',
+                      borderRadius: 6, padding: '6px 10px', fontSize: 12,
+                      color: 'var(--text-primary)', fontFamily: 'monospace',
+                    }}
+                  >
+                    {!ollamaModels.includes(ollamaModel) && (
+                      <option value={ollamaModel}>{ollamaModel} (Active)</option>
+                    )}
+                    {ollamaModels.map(m => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {/* Ollama Vision Model */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600 }}>Vision Model (AI Vision Auto-Deconstruction)</label>
+                  {ollamaModels.length > 0 && (
+                    <button
+                      className="btn btn-ghost"
+                      style={{ padding: '0 4px', fontSize: 10, height: 20 }}
+                      onClick={() => setCustomOllamaVision(v => !v)}
+                    >
+                      {customOllamaVision ? 'Pick from installed' : 'Custom name'}
+                    </button>
+                  )}
+                </div>
+
+                {customOllamaVision || ollamaModels.length === 0 ? (
+                  <input
+                    type="text"
+                    value={ollamaVisionModel}
+                    onChange={e => setOllamaVisionModel(e.target.value)}
+                    placeholder="gemma4:31b-cloud"
+                    style={{
+                      background: 'var(--bg-2)', border: '1px solid var(--border)',
+                      borderRadius: 6, padding: '6px 10px', fontSize: 12,
+                      color: 'var(--text-primary)', fontFamily: 'monospace',
+                    }}
+                  />
+                ) : (
+                  <select
+                    value={ollamaVisionModel}
+                    onChange={e => setOllamaVisionModel(e.target.value)}
+                    style={{
+                      background: 'var(--bg-2)', border: '1px solid var(--border)',
+                      borderRadius: 6, padding: '6px 10px', fontSize: 12,
+                      color: 'var(--text-primary)', fontFamily: 'monospace',
+                    }}
+                  >
+                    {!ollamaModels.includes(ollamaVisionModel) && (
+                      <option value={ollamaVisionModel}>{ollamaVisionModel} (Active)</option>
+                    )}
+                    {ollamaModels.map(m => {
+                      const isVision = ollamaVisionModels.includes(m);
+                      return (
+                        <option key={m} value={m}>
+                          {m} {isVision ? '👁️ [Vision]' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                )}
+                <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                  Models tagged with <code>👁️ [Vision]</code> support image deconstruction.
+                </div>
+              </div>
             </div>
           )}
 
@@ -95,7 +234,7 @@ export default function SettingsModal({ onClose }) {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <label style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>Model</label>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>Cloud Model</label>
               <input
                 type="text"
                 value={model}
@@ -109,7 +248,7 @@ export default function SettingsModal({ onClose }) {
                 onKeyDown={e => e.key === 'Enter' && save()}
               />
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                Leave blank to use the default. For OpenRouter, use the full model ID (e.g. <code>openai/gpt-4.1-mini</code>).
+                Leave blank to use default ({selectedProvider.model}). For OpenRouter, use full model ID.
               </div>
             </div>
           </>)}
@@ -153,9 +292,6 @@ export default function SettingsModal({ onClose }) {
     </div>
   );
 }
-
-// Needed for the hint text — mirrors the constant in ollama.js
-const MODEL_LABEL = 'gemma4:e2b';
 
 function EyeIcon() {
   return (

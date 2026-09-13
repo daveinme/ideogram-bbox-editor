@@ -4,13 +4,13 @@ import { checkOllamaStatus, loadSettings } from '../ai';
 
 const PROVIDER_MODELS = { openai: 'gpt-4o-mini', anthropic: 'claude-haiku-4-5', openrouter: 'openai/gpt-4.1-mini' };
 function activeBackendShort() {
-  const { backend = 'auto', provider = 'openai', model } = loadSettings();
-  if (backend === 'ollama') return 'Ollama';
+  const { backend = 'auto', provider = 'openai', model, ollamaModel = 'gemma4:31b-cloud' } = loadSettings();
+  if (backend === 'ollama') return ollamaModel;
   const m = model?.trim() || PROVIDER_MODELS[provider] || provider;
-  return backend === 'cloud' ? m : `Ollama / ${m}`;
+  return backend === 'cloud' ? m : `${ollamaModel} / ${m}`;
 }
 
-export default function Toolbar({ onUndo, onRedo, canUndo, canRedo, onOpenTemplates, onMagic, magicStatus, magicError, onClearMagicError, appMode, onAppModeChange, onOpenSettings, theme, onThemeToggle }) {
+export default function Toolbar({ onUndo, onRedo, canUndo, canRedo, onOpenTemplates, onOpenVision, onMagic, magicStatus, magicError, onClearMagicError, appMode, onAppModeChange, onOpenSettings, theme, onThemeToggle }) {
   const { state, dispatch } = useStore();
   const { aspectRatio } = state;
   const [ollamaOnline, setOllamaOnline] = useState(null); // null=checking, true, false
@@ -92,6 +92,11 @@ export default function Toolbar({ onUndo, onRedo, canUndo, canRedo, onOpenTempla
         <TemplatesIcon /> Templates
       </button>
 
+      {/* AI Vision Deconstruct */}
+      <button className="btn btn-ghost" onClick={onOpenVision} title="Reverse-engineer image with AI Vision" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+        <SparkleIcon /> AI Vision
+      </button>
+
       <div className="topbar-spacer" />
 
       {/* Mode toggle */}
@@ -100,7 +105,13 @@ export default function Toolbar({ onUndo, onRedo, canUndo, canRedo, onOpenTempla
           className={`mode-toggle-btn${appMode === 'manual' ? ' active' : ''}`}
           onClick={() => onAppModeChange('manual')}
         >
-          <EditIcon /> Manual
+          <EditIcon /> Canvas
+        </button>
+        <button
+          className={`mode-toggle-btn${appMode === 'library' ? ' active' : ''}`}
+          onClick={() => onAppModeChange('library')}
+        >
+          <FolderIcon /> My Library
         </button>
         <button
           className={`mode-toggle-btn${appMode === 'generate' ? ' active' : ''}`}
@@ -216,26 +227,18 @@ function SettingsIcon() {
     </svg>
   );
 }
-function GenerateIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: 'var(--text-muted)' }}>
-      <circle cx="8" cy="8" r="6" />
-      <path d="M8 5v3l2 2" />
-    </svg>
-  );
-}
-function SendIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M14 2L2 7l5 2 2 5 5-12z" />
-    </svg>
-  );
-}
 function SunIcon() {
   return (
     <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="8" cy="8" r="3" />
       <path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" />
+    </svg>
+  );
+}
+function FolderIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
     </svg>
   );
 }
