@@ -31,6 +31,7 @@ const makeInitialState = () => ({
   mode: 'draw',   // 'draw' | 'select'
   global: { ...initialGlobal },
   nextId: 1,
+  refImage: null, // { url, name, opacity: 0.4, visible: true, fit: 'cover' }
 });
 
 
@@ -41,7 +42,7 @@ function reducer(state, action) {
       return { ...state, mode: action.mode, selectedId: null };
 
     case 'SET_ASPECT': {
-      return { ...makeInitialState(), aspectRatio: action.ratio };
+      return { ...makeInitialState(), aspectRatio: action.ratio, refImage: state.refImage };
     }
 
     case 'ADD_ELEMENT': {
@@ -91,8 +92,23 @@ function reducer(state, action) {
     case 'UPDATE_GLOBAL':
       return { ...state, global: { ...state.global, ...action.patch } };
 
+    case 'SET_REF_IMAGE':
+      return { ...state, refImage: action.image };
+
+    case 'UPDATE_REF_IMAGE':
+      return {
+        ...state,
+        refImage: state.refImage ? { ...state.refImage, ...action.patch } : null,
+      };
+
+    case 'CLEAR_REF_IMAGE':
+      return { ...state, refImage: null };
+
     case 'LOAD_STATE':
-      return { ...action.state };
+      return {
+        ...action.state,
+        refImage: action.state.refImage !== undefined ? action.state.refImage : state.refImage,
+      };
 
     default:
       return state;

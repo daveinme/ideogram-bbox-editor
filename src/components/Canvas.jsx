@@ -1,10 +1,16 @@
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { useStore, ASPECT_RATIOS } from '../store';
+import { loadSettings } from '../ai';
 
 const MIN_SIZE = 8;
 const HS = 5;
 const HANDLES = ['nw','n','ne','e','se','s','sw','w'];
 const SNAP = 20; // grid snap in canvas units
+
+const trimImageName = (name, max = 15) => {
+  if (!name) return '';
+  return name.length > max ? `${name.slice(0, max)}...` : name;
+};
 
 function getHandlePos({ x, y, w, h }, pos) {
   const cx = x + w / 2, cy = y + h / 2;
@@ -32,11 +38,25 @@ function resizeBbox(orig, handle, dx, dy) {
   return { x, y, w: Math.max(MIN_SIZE, w), h: Math.max(MIN_SIZE, h) };
 }
 
+const FONT_FAMILIES = {
+  sans: "'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+  serif: "'Georgia', 'Playfair Display', 'Times New Roman', serif",
+  mono: "'JetBrains Mono', Consolas, Monaco, monospace",
+  display: "'Impact', 'Arial Black', sans-serif",
+  script: "'Brush Script MT', 'Caveat', cursive",
+};
+
+const FONT_WEIGHTS = {
+  regular: 400,
+  bold: 700,
+  black: 900,
+};
+
 function snapVal(v) { return Math.round(v / SNAP) * SNAP; }
 
-export default function Canvas({ snapEnabled, magicLoading }) {
+export default function Canvas({ snapEnabled, magicLoading, onOpenVision }) {
   const { state, dispatch } = useStore();
-  const { elements, selectedId, mode, aspectRatio } = state;
+  const { elements, selectedId, mode, aspectRatio, refImage } = state;
   const { w: CW, h: CH } = ASPECT_RATIOS[aspectRatio];
 
   const svgRef = useRef(null);
@@ -46,6 +66,7 @@ export default function Canvas({ snapEnabled, magicLoading }) {
   const [tooltip, setTooltip]   = useState(null);
   const [zoom, setZoom]         = useState(1);
   const [zoomVisible, setZoomVisible] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
   const zoomTimer = useRef(null);
 
   // Show zoom indicator briefly
@@ -66,6 +87,76 @@ export default function Canvas({ snapEnabled, magicLoading }) {
     window.addEventListener('wheel', onWheel, { passive: false });
     return () => window.removeEventListener('wheel', onWheel);
   }, [showZoom]);
+
+  // Drag & drop reference image
+  const onDragOver = useCallback((e) => {
+    e.preventDefault();
+    if (e.dataTransfer.types && Array.from(e.dataTransfer.types).includes('Files')) {
+      setIsDraggingOver(true);
+    }
+  }, []);
+
+  const onDragLeave = useCallback((e) => {
+    if (e.currentTarget.contains(e.relatedTarget)) return;
+    setIsDraggingOver(false);
+  }, []);
+
+  const onDrop = useCallback((e) => {
+    e.preventDefault();
+    setIsDraggingOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file && file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        dispatch({
+          type: 'SET_REF_IMAGE',
+          image: {
+            url: ev.target.result,
+            name: file.name,
+            opacity: 0.4,
+            visible: true,
+            fit: 'cover',
+          },
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  }, [dispatch]);
+
+  // Clipboard paste reference image
+  useEffect(() => {
+    const onPaste = (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          e.preventDefault();
+          const file = item.getAsFile();
+          if (file) {
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+              dispatch({
+                type: 'SET_REF_IMAGE',
+                image: {
+                  url: ev.target.result,
+                  name: 'Pasted image',
+                  opacity: 0.4,
+                  visible: true,
+                  fit: 'cover',
+                },
+              });
+            };
+            reader.readAsDataURL(file);
+          }
+          break;
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [dispatch]);
 
   const toSVG = useCallback((clientX, clientY) => {
     const svg = svgRef.current;
@@ -181,7 +272,93 @@ export default function Canvas({ snapEnabled, magicLoading }) {
   const displayH = CH;
 
   return (
-    <div className="canvas-area">
+    <div
+      className="canvas-area"
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {/* Floating reference image toolbar */}
+      {refImage && refImage.url && (
+        <div className="ref-image-bar">
+          <div className="ref-image-info" title={refImage.name || 'Reference Image'}>
+            <ImageIcon />
+            <span className="ref-image-name">{trimImageName(refImage.name, 15) || 'Reference'}</span>
+          </div>
+
+          <div className="ref-image-sep" />
+
+          {/* Visibility Toggle */}
+          <button
+            className={`btn btn-ghost btn-icon ref-bar-btn${refImage.visible ? ' active' : ''}`}
+            onClick={() => dispatch({ type: 'UPDATE_REF_IMAGE', patch: { visible: !refImage.visible } })}
+            title={refImage.visible ? 'Hide reference image' : 'Show reference image'}
+          >
+            {refImage.visible ? <EyeIcon /> : <EyeOffIcon />}
+          </button>
+
+          {/* Opacity Slider */}
+          <div className="ref-slider-wrap" title={`Opacity: ${Math.round((refImage.opacity ?? 0.4) * 100)}%`}>
+            <span className="ref-slider-label">{Math.round((refImage.opacity ?? 0.4) * 100)}%</span>
+            <input
+              type="range"
+              min="10"
+              max="100"
+              step="5"
+              value={Math.round((refImage.opacity ?? 0.4) * 100)}
+              onChange={(e) => dispatch({ type: 'UPDATE_REF_IMAGE', patch: { opacity: Number(e.target.value) / 100 } })}
+              className="ref-slider"
+            />
+          </div>
+
+          {/* Fit Mode Toggle */}
+          <button
+            className="btn btn-ghost ref-fit-btn"
+            onClick={() => {
+              const nextFit = refImage.fit === 'cover' ? 'contain' : refImage.fit === 'contain' ? 'fill' : 'cover';
+              dispatch({ type: 'UPDATE_REF_IMAGE', patch: { fit: nextFit } });
+            }}
+            title={`Fit mode: ${refImage.fit || 'cover'} (click to toggle Cover/Contain/Fill)`}
+          >
+            {refImage.fit === 'contain' ? 'Contain' : refImage.fit === 'fill' ? 'Fill' : 'Cover'}
+          </button>
+
+          {onOpenVision && (
+            <button
+              className="btn btn-ghost ref-fit-btn"
+              onClick={onOpenVision}
+              title="Reverse-engineer this image into bounding boxes with AI Vision"
+              style={{ color: '#f59e0b', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}
+            >
+              <span>✨</span>
+              <span>Auto-Deconstruct</span>
+            </button>
+          )}
+
+          <div className="ref-image-sep" />
+
+          {/* Remove Image */}
+          <button
+            className="btn btn-ghost btn-icon ref-bar-btn ref-remove-btn"
+            onClick={() => dispatch({ type: 'CLEAR_REF_IMAGE' })}
+            title="Remove reference image"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Drag & drop overlay */}
+      {isDraggingOver && (
+        <div className="canvas-drop-overlay">
+          <div className="canvas-drop-box">
+            <ImageIcon size={32} />
+            <div className="canvas-drop-title">Drop reference image</div>
+            <div className="canvas-drop-subtitle">Background will be set at 40% opacity for tracing</div>
+          </div>
+        </div>
+      )}
+
       <div className="canvas-zoom-wrap" style={{ transform: `scale(${zoom})` }}>
         <div className={`canvas-wrapper mode-${mode}`} style={{ width: displayW, height: displayH }}>
           <svg
@@ -193,14 +370,84 @@ export default function Canvas({ snapEnabled, magicLoading }) {
             onMouseDown={onBgDown}
             onTouchStart={onBgDown}
           >
+            {/* Reference image background overlay */}
+            {refImage && refImage.visible && refImage.url && (
+              <image
+                href={refImage.url}
+                x={0}
+                y={0}
+                width={CW}
+                height={CH}
+                preserveAspectRatio={
+                  refImage.fit === 'contain'
+                    ? 'xMidYMid meet'
+                    : refImage.fit === 'fill'
+                    ? 'none'
+                    : 'xMidYMid slice'
+                }
+                opacity={refImage.opacity ?? 0.4}
+                style={{ pointerEvents: 'none', userSelect: 'none' }}
+              />
+            )}
+
             {gridLines}
 
             {elements.map((el, idx) => {
               if (!el.bbox) return null;
-              const { id, type, bbox, desc } = el;
+              const { id, type, bbox } = el;
               const { x, y, w, h } = bbox;
               const isSel = selectedId === id;
               const typeClass = `type-${type}`;
+
+              // Live Typography Preview for type="text"
+              const isText = type === 'text';
+              let textPreview = null;
+              if (isText) {
+                const rawText = el.text || '';
+                const isPlaceholder = !rawText.trim();
+                const transform = el.textTransform || 'uppercase';
+                const displayText = isPlaceholder ? '[Text]' : (transform === 'uppercase' ? rawText.toUpperCase() : rawText);
+                const family = FONT_FAMILIES[el.fontFamily] || FONT_FAMILIES.sans;
+                const weight = FONT_WEIGHTS[el.fontWeight] || (isPlaceholder ? 400 : 700);
+                const align = el.textAlign || 'center';
+                const textAnchor = align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle';
+                const textX = align === 'left' ? x + 12 : align === 'right' ? x + w - 12 : x + w / 2;
+                const textY = y + h / 2 + (h > 40 ? 3 : 0);
+
+                // Auto font-size calculation based on bbox dimensions and text length
+                const len = Math.max(1, displayText.length);
+                const widthFactor = el.fontFamily === 'mono' ? 0.62 : el.fontFamily === 'display' ? 0.48 : 0.55;
+                const maxByW = Math.max(9, (w - 24) / (len * widthFactor));
+                const maxByH = Math.max(9, (h - (h > 36 ? 12 : 4)) * 0.65);
+                const fontSize = isPlaceholder ? 11 : Math.round(Math.min(maxByW, maxByH, 72));
+
+                const color = el.palette?.[0] || '#f59e0b';
+
+                textPreview = (
+                  <g key={`text-${id}`} clipPath={`url(#clip-text-${id})`}>
+                    <clipPath id={`clip-text-${id}`}>
+                      <rect x={x + 2} y={y + 2} width={Math.max(1, w - 4)} height={Math.max(1, h - 4)} />
+                    </clipPath>
+                    <text
+                      x={textX}
+                      y={textY}
+                      textAnchor={textAnchor}
+                      dominantBaseline="central"
+                      fill={color}
+                      fontFamily={family}
+                      fontWeight={weight}
+                      fontSize={fontSize}
+                      letterSpacing={el.fontFamily === 'mono' ? '0px' : transform === 'uppercase' ? '1px' : '0px'}
+                      opacity={isPlaceholder ? 0.5 : 0.95}
+                      fontStyle={isPlaceholder ? 'italic' : 'normal'}
+                      style={{ pointerEvents: 'none', userSelect: 'none' }}
+                      className="canvas-live-text"
+                    >
+                      {displayText}
+                    </text>
+                  </g>
+                );
+              }
 
               return (
                 <g key={id}>
@@ -210,6 +457,9 @@ export default function Canvas({ snapEnabled, magicLoading }) {
                     onMouseDown={(e) => onElemDown(e, id)}
                     onTouchStart={(e) => onElemDown(e, id)}
                   />
+
+                  {/* Live Typography Preview */}
+                  {textPreview}
 
                   {/* Index badge */}
                   <rect
@@ -266,7 +516,7 @@ export default function Canvas({ snapEnabled, magicLoading }) {
             <div className="canvas-magic-overlay">
               <div className="magic-spinner" />
               <div className="magic-label">Expanding prompt…</div>
-              <div className="magic-sublabel">gemma4:e2b via Ollama</div>
+              <div className="magic-sublabel">{loadSettings().ollamaModel || 'gemma4:31b-cloud'} via Ollama</div>
             </div>
           )}
         </div>
@@ -292,5 +542,34 @@ export default function Canvas({ snapEnabled, magicLoading }) {
         >reset</button>
       </div>
     </div>
+  );
+}
+
+/* ── Icons ── */
+function ImageIcon({ size = 14 }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="2" width="12" height="12" rx="2" />
+      <circle cx="5.5" cy="5.5" r="1.2" />
+      <path d="M14 10l-3.5-3.5L3 14" />
+    </svg>
+  );
+}
+
+function EyeIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z" />
+      <circle cx="8" cy="8" r="2" />
+    </svg>
+  );
+}
+
+function EyeOffIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M13 6.5C13.6 7.1 14 7.6 14 8s-2.5 5-6 5a6 6 0 0 1-2.5-.6M3 9.5C2.4 8.9 2 8.4 2 8s2.5-5 6-5c.9 0 1.8.2 2.5.6" />
+      <line x1="2" y1="2" x2="14" y2="14" />
+    </svg>
   );
 }
